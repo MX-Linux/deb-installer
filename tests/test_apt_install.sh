@@ -30,20 +30,28 @@ chmod +x "$test_wrapper"
 
 valid_package=$(mktemp "$temp_dir/package.XXXXXX.deb")
 canonical_package=$(readlink -f -- "$valid_package")
-output=$("$test_wrapper" "$valid_package")
+second_package="$temp_dir/another package.deb"
+touch "$second_package"
+alias_path="$temp_dir/package alias.deb"
+ln -s "$valid_package" "$alias_path"
 
-if ! printf '%s\n' "$output" | grep -Fqx -- "$canonical_package"; then
-    echo "validated package path was not passed to APT" >&2
-    exit 1
-fi
-if ! printf '%s\n' "$output" | grep -Fqx -- '--'; then
-    echo "APT argument separator was not passed" >&2
-    exit 1
-fi
-if ! printf '%s\n' "$output" | grep -Fqx -- 'reinstall'; then
-    echo "APT reinstall command was not passed" >&2
-    exit 1
-fi
+# The printf stand-in emits one line per argument. Check the entire batch so
+# duplicate originals, reordered packages or word splitting cannot go unnoticed.
+check_arguments()
+{
+    output=$1
+    shift
+    expected=$(printf '%s\n' -o Acquire::AllowUnsizedPackages=true reinstall -- "$@")
+    if [ "$output" != "$expected" ]; then
+        printf 'Unexpected APT arguments:\n%s\nExpected:\n%s\n' "$output" "$expected" >&2
+        exit 1
+    fi
+}
+
+output=$("$test_wrapper" "$valid_package")
+check_arguments "$output" "$canonical_package"
+output=$("$test_wrapper" "$alias_path" "$second_package")
+check_arguments "$output" "$canonical_package" "$(readlink -f -- "$second_package")"
 
 rejects()
 {
@@ -55,6 +63,7 @@ rejects()
 
 rejects
 rejects relative.deb
+rejects "$valid_package" "$temp_dir/missing.deb" "$second_package"
 
 mkdir "$temp_dir/directory.deb"
 rejects "$temp_dir/directory.deb"
